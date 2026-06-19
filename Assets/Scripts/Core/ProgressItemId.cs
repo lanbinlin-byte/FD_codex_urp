@@ -1,0 +1,45 @@
+namespace FlightDreamer.Core
+{
+    public enum ProgressItemId
+    {
+        None = 0,
+        BeachJacket = 1,
+        PilotHelmet = 2,
+        CitypopShades = 3,
+        RocketBoosterLv1 = 10,
+        RocketBoosterLv2 = 11,
+        RocketBoosterLv3 = 12,
+        Helmet2 = 30,
+        Helmet3 = 31,
+        Coat2 = 32,
+        Coat3 = 33,
+        Pants1 = 34,
+        Pants2 = 35,
+        Pants3 = 36,
+        MagnetShieldLv1 = 40,
+        MagnetShieldLv2 = 41,
+        MagnetShieldLv3 = 42,
+        ObstacleShieldLv1 = 43,
+        ObstacleShieldLv2 = 44,
+        ObstacleShieldLv3 = 45,
+        CannonLv1 = 20,
+        RocketLauncher = 21,
+        MiniShuttle = 22,
+        Transmitter4 = 50,
+        Transmitter5 = 51,
+        Transmitter6 = 52,
+        Transmitter7 = 53,
+        Transmitter8 = 54,
+        Transmitter9 = 55,
+
+        BalloonPack = RocketBoosterLv1,
+        RocketCharm = RocketBoosterLv2,
+        StarMagnet = MagnetShieldLv1,
+        Prop4 = MagnetShieldLv1,
+        Prop5 = MagnetShieldLv2,
+        Prop6 = MagnetShieldLv3,
+        Prop7 = ObstacleShieldLv1,
+        Prop8 = ObstacleShieldLv2,
+        Prop9 = ObstacleShieldLv3
+    }
+}

@@ -1,0 +1,111 @@
+Shader "FlightDreamer/UI/Building Glow Outline"
+{
+    Properties
+    {
+        [PerRendererData] _MainTex ("Sprite Texture", 2D) = "white" {}
+        _Color ("Tint", Color) = (1,1,1,1)
+        _GlowColor ("Glow Color", Color) = (0.2,0.95,1,0.95)
+        _GlowSize ("Glow Size", Float) = 4
+        _GlowStrength ("Glow Strength", Float) = 1.8
+        _AlphaThreshold ("Alpha Threshold", Range(0,1)) = 0.1
+        _StencilComp ("Stencil Comparison", Float) = 8
+        _Stencil ("Stencil ID", Float) = 0
+        _StencilOp ("Stencil Operation", Float) = 0
+        _StencilWriteMask ("Stencil Write Mask", Float) = 255
+        _StencilReadMask ("Stencil Read Mask", Float) = 255
+        _ColorMask ("Color Mask", Float) = 15
+    }
+
+    SubShader
+    {
+        Tags
+        {
+            "Queue"="Transparent"
+            "IgnoreProjector"="True"
+            "RenderType"="Transparent"
+            "PreviewType"="Plane"
+            "CanUseSpriteAtlas"="True"
+        }
+
+        Stencil
+        {
+            Ref [_Stencil]
+            Comp [_StencilComp]
+            Pass [_StencilOp]
+            ReadMask [_StencilReadMask]
+            WriteMask [_StencilWriteMask]
+        }
+
+        Cull Off
+        Lighting Off
+        ZWrite Off
+        ZTest [unity_GUIZTestMode]
+        Blend SrcAlpha OneMinusSrcAlpha
+        ColorMask [_ColorMask]
+
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+            #include "UnityUI.cginc"
+
+            struct appdata_t
+            {
+                float4 vertex : POSITION;
+                float4 color : COLOR;
+                float2 texcoord : TEXCOORD0;
+            };
+
+            struct v2f
+            {
+                float4 vertex : SV_POSITION;
+                fixed4 color : COLOR;
+                float2 texcoord : TEXCOORD0;
+            };
+
+            sampler2D _MainTex;
+            float4 _MainTex_TexelSize;
+            fixed4 _Color;
+            fixed4 _GlowColor;
+            float _GlowSize;
+            float _GlowStrength;
+            float _AlphaThreshold;
+
+            v2f vert(appdata_t v)
+            {
+                v2f o;
+                o.vertex = UnityObjectToClipPos(v.vertex);
+                o.texcoord = v.texcoord;
+                o.color = v.color * _Color;
+                return o;
+            }
+
+            fixed4 frag(v2f i) : SV_Target
+            {
+                fixed4 baseColor = tex2D(_MainTex, i.texcoord) * i.color;
+                float2 offset = _MainTex_TexelSize.xy * max(_GlowSize, 0.0);
+
+                float neighborAlpha = 0.0;
+                neighborAlpha = max(neighborAlpha, tex2D(_MainTex, i.texcoord + float2( offset.x, 0)).a);
+                neighborAlpha = max(neighborAlpha, tex2D(_MainTex, i.texcoord + float2(-offset.x, 0)).a);
+                neighborAlpha = max(neighborAlpha, tex2D(_MainTex, i.texcoord + float2(0,  offset.y)).a);
+                neighborAlpha = max(neighborAlpha, tex2D(_MainTex, i.texcoord + float2(0, -offset.y)).a);
+                neighborAlpha = max(neighborAlpha, tex2D(_MainTex, i.texcoord + float2( offset.x,  offset.y)).a);
+                neighborAlpha = max(neighborAlpha, tex2D(_MainTex, i.texcoord + float2(-offset.x,  offset.y)).a);
+                neighborAlpha = max(neighborAlpha, tex2D(_MainTex, i.texcoord + float2( offset.x, -offset.y)).a);
+                neighborAlpha = max(neighborAlpha, tex2D(_MainTex, i.texcoord + float2(-offset.x, -offset.y)).a);
+
+                float outsideShape = 1.0 - smoothstep(_AlphaThreshold, _AlphaThreshold + 0.02, baseColor.a);
+                float glowAlpha = saturate(neighborAlpha * outsideShape * _GlowStrength) * _GlowColor.a;
+
+                fixed4 result = baseColor;
+                result.rgb = lerp(_GlowColor.rgb, result.rgb, result.a);
+                result.a = max(result.a, glowAlpha);
+                return result;
+            }
+            ENDCG
+        }
+    }
+}
