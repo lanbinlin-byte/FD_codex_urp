@@ -26,6 +26,12 @@ Material:
     m_Ints: []
     m_Floats:
     - _BlurStrength: 0.014
+    - _BoostAmount: 0
+    - _CenterClearWidth: 0.2
+    - _ChromaticShift: 0.12
+    - _CloudAmount: 0
+    - _EdgeDarkness: 0.3
+    - _FlowSpeed: 16
     - _SampleCount: 8
   m_Colors:
   - _Color: {r: 1, g: 1, b: 1, a: 1}

@@ -65,8 +65,6 @@ namespace FlightDreamer.Flight
         [SerializeField] private float landingReverseScrollMultiplier = 0.5f;
         [SerializeField] private bool prewarmStageBackgroundDuringIntro = true;
         [SerializeField] private float introFadeOutSeconds = 0.35f;
-        [SerializeField, Range(0f, 1f)] private float introStageBackgroundFadeStartProgress = 0.5f;
-        [SerializeField, Range(0f, 1f)] private float introStageBackgroundFadeEndProgress = 1f;
 
         [Header("Launch Burst Scroll")]
         [SerializeField] private bool overrideLaunchBurstScroll = true;
@@ -192,7 +190,7 @@ namespace FlightDreamer.Flight
             if (useIntroBackground && introBackground != null)
             {
                 stageBackgroundSuppressed = true;
-                SetStageBackgroundVisible(false);
+                SetIntroBackgroundUnderlayVisible();
                 HideOverlayLayers();
                 introBackground.ShowIdle();
                 return;
@@ -213,7 +211,7 @@ namespace FlightDreamer.Flight
             {
                 stageBackgroundSuppressed = true;
                 waitingForIntroFire = true;
-                SetStageBackgroundVisible(false);
+                SetIntroBackgroundUnderlayVisible();
                 HideOverlayLayers();
                 introBackground.PlayFire();
                 return;
@@ -331,7 +329,7 @@ namespace FlightDreamer.Flight
                 if (currentBackground != null)
                 {
                     currentBackground.SetSprite(nextSprite);
-                    currentBackground.SetAlpha(0f);
+                    currentBackground.SetAlpha(1f);
                     currentBackground.ResetLoop();
                 }
 
@@ -508,16 +506,17 @@ namespace FlightDreamer.Flight
                 return;
             }
 
-            float fireProgress = introBackground != null ? introBackground.FireProgress : 1f;
-            float fadeStart = Mathf.Clamp01(introStageBackgroundFadeStartProgress);
-            float fadeEnd = Mathf.Clamp01(introStageBackgroundFadeEndProgress);
-            if (fadeEnd <= fadeStart)
+            SetIntroBackgroundUnderlayVisible();
+        }
+
+        private void SetIntroBackgroundUnderlayVisible()
+        {
+            EnsureActiveStageSprite();
+            if (currentBackground != null)
             {
-                fadeEnd = Mathf.Min(1f, fadeStart + 0.01f);
+                currentBackground.SetAlpha(1f);
             }
 
-            float alpha = Mathf.Clamp01((fireProgress - fadeStart) / (fadeEnd - fadeStart));
-            currentBackground.SetAlpha(alpha);
             if (nextBackground != null)
             {
                 nextBackground.SetAlpha(0f);

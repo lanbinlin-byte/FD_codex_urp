@@ -108,6 +108,8 @@ namespace FlightDreamer.Flight
         [SerializeField] private TMP_Text stateText;
         [SerializeField] private TMP_Text hintText;
         [SerializeField] private TMP_FontAsset flightHudFontAsset;
+        [SerializeField] private Color staminaFullColor = new Color(0.18f, 1f, 0.28f, 1f);
+        [SerializeField] private Color staminaEmptyColor = new Color(1f, 0.16f, 0.12f, 0.9f);
         [SerializeField] private GameObject preLaunchMask;
         [SerializeField] private GameObject flyingHudRoot;
         [SerializeField] private GameObject buffIconRoot;
@@ -144,15 +146,28 @@ namespace FlightDreamer.Flight
         [Header("Speed Blur Effect")]
         [SerializeField] private CanvasGroup speedBlurCanvasGroup;
         [SerializeField] private Image speedBlurImage;
+        [SerializeField] private float normalSpeedLineStrength = 0.018f;
+        [SerializeField, Range(0f, 1f)] private float normalSpeedLineAlpha = 0.4f;
         [SerializeField] private float speedBlurStrength = 0.014f;
         [SerializeField, Range(1, 16)] private int speedBlurSampleCount = 8;
         [SerializeField] private float speedBlurMaxAlpha = 0.32f;
-        [SerializeField] private float speedBlurFadeSpeed = 5.5f;
-        [SerializeField] private bool disableSpeedBlurOnMobile = true;
+        [SerializeField] private float speedBlurAttackSpeed = 14f;
+        [SerializeField] private float speedBlurReleaseSpeed = 1.8f;
+        [SerializeField] private RectTransform cloudDistortionTarget;
+        [SerializeField] private float cloudDistortionAttackSpeed = 10f;
+        [SerializeField] private float cloudDistortionReleaseSpeed = 3f;
+        [SerializeField] private float cloudBackgroundOverscan = 1.08f;
+        [SerializeField] private Vector2 cloudBackgroundDistortion = new Vector2(0.018f, 0.012f);
+        [SerializeField] private float cloudBackgroundRotation = 0.2f;
+        [SerializeField] private float cloudBackgroundDrift = 4f;
+        [SerializeField] private RectTransform[] cloudGameplayDistortionTargets;
+        [SerializeField] private bool disableSpeedBlurOnMobile;
         [SerializeField] private int mobileTargetFrameRate = 60;
 
         [Header("Collision Effects")]
         [SerializeField] private RectTransform eagleHitEffectTemplate;
+        [SerializeField] private FlightCollisionBurstEffect collisionBurstEffect;
+        [SerializeField] private FlightCharacterContactEffect characterContactEffect;
         [SerializeField] private float eagleHitEffectSeconds = 0.35f;
         [SerializeField] private float eagleHitEffectStartScale = 0.65f;
         [SerializeField] private float eagleHitEffectEndScale = 1.45f;
@@ -238,14 +253,29 @@ namespace FlightDreamer.Flight
         private int tapComboCount;
         private bool tapComboHeavyAnimationPlayed;
         private float rocketVisualLiftOffset;
+        private Image staminaBackground;
         private UnityAction returnHomeAction;
         private Material speedBlurRuntimeMaterial;
         private float currentSpeedBlurStrength;
+        private float currentBoostVisualIntensity;
+        private float currentCloudVisualIntensity;
+        private Vector3 speedBlurBaseScale = Vector3.one;
+        private Vector2 speedBlurBaseAnchoredPosition;
+        private Quaternion speedBlurBaseRotation = Quaternion.identity;
+        private bool hasSpeedBlurBaseScale;
+        private Vector3 cloudBackgroundBaseScale = Vector3.one;
+        private Vector2 cloudBackgroundBaseAnchoredPosition;
+        private Quaternion cloudBackgroundBaseRotation = Quaternion.identity;
+        private bool hasCloudBackgroundBaseTransform;
+        private Vector3[] cloudGameplayBaseScales;
+        private Quaternion[] cloudGameplayBaseRotations;
         private int previousTargetFrameRate;
         private bool mobileFrameRateApplied;
 
         private static readonly int BlurStrengthShaderId = Shader.PropertyToID("_BlurStrength");
         private static readonly int SampleCountShaderId = Shader.PropertyToID("_SampleCount");
+        private static readonly int BoostAmountShaderId = Shader.PropertyToID("_BoostAmount");
+        private static readonly int CloudAmountShaderId = Shader.PropertyToID("_CloudAmount");
 
         private struct FlightEntity
         {
@@ -285,6 +315,9 @@ namespace FlightDreamer.Flight
 
         private void OnEnable()
         {
+            CaptureSpeedBlurBaseScale();
+            CaptureCloudBackgroundBaseTransform();
+            CaptureCloudGameplayBaseTransforms();
             ApplyMobileFlightPerformanceSettings();
             EnsureStageManager();
             ResetFlight();
@@ -292,6 +325,8 @@ namespace FlightDreamer.Flight
 
         private void OnDisable()
         {
+            ResetSpeedBlurVisuals();
+            ResetContactEffects();
             RestoreMobileFlightPerformanceSettings();
         }
 
@@ -303,6 +338,7 @@ namespace FlightDreamer.Flight
             UpdateSpeedBlurEffect();
             UpdatePlayerItemEffectPulse();
             UpdateAirflowEffect();
+            UpdateCharacterContactEffect();
 
             if (!CanUpdateFlight())
             {
@@ -370,7 +406,16 @@ namespace FlightDreamer.Flight
             TMP_Text newMagnetItemText,
             UnityAction newReturnHomeAction)
         {
+            if (playArea != newPlayArea && playArea != null && hasSpeedBlurBaseScale)
+            {
+                playArea.localScale = speedBlurBaseScale;
+                playArea.anchoredPosition = speedBlurBaseAnchoredPosition;
+                playArea.localRotation = speedBlurBaseRotation;
+                hasSpeedBlurBaseScale = false;
+            }
+
             playArea = newPlayArea;
+            CaptureSpeedBlurBaseScale();
             character = newCharacter;
             characterImage = newCharacterImage;
             characterSpineAnimator = character == null ? null : character.GetComponent<FlightSpineCharacterAnimator>();
@@ -380,6 +425,7 @@ namespace FlightDreamer.Flight
             starContainer = newStarContainer;
             entityContainer = newEntityContainer;
             staminaFill = newStaminaFill;
+            staminaBackground = null;
             altitudeText = newAltitudeText;
             runStarsText = newRunStarsText;
             buffText = newBuffText;
@@ -555,6 +601,8 @@ namespace FlightDreamer.Flight
 
         public void ResetFlight()
         {
+            ResetSpeedBlurVisuals();
+            ResetContactEffects();
             FlushPendingSettlementStarRewards();
             CaptureStartPosition();
 
@@ -747,7 +795,9 @@ namespace FlightDreamer.Flight
 
         private void RefreshFlightHudVisibility()
         {
-            bool showFlyingHud = state == FlightState.InFlight || IsSettlementStarRewardVisible();
+            bool showFlyingHud = state == FlightState.InFlight
+                || state == FlightState.End
+                || IsSettlementStarRewardVisible();
             SetObjectVisible(flyingHudRoot, showFlyingHud);
             SetObjectVisible(buffIconRoot, state == FlightState.InFlight);
         }
@@ -1481,9 +1531,20 @@ namespace FlightDreamer.Flight
             if (staminaFill != null)
             {
                 float effectiveMaxStamina = GetMaxStamina();
-                float staminaPercent = effectiveMaxStamina <= 0f ? 0f : currentStamina / effectiveMaxStamina;
-                staminaFill.fillAmount = Mathf.Clamp01(staminaPercent);
-                staminaFill.color = Color.Lerp(new Color(1f, 0.28f, 0.18f, 1f), new Color(0.28f, 1f, 0.38f, 1f), staminaPercent);
+                float staminaPercent = effectiveMaxStamina <= 0f
+                    ? 0f
+                    : Mathf.Clamp01(currentStamina / effectiveMaxStamina);
+                ApplyStaminaBarPercentage(staminaPercent);
+
+                if (staminaBackground == null && staminaFill.transform.parent != null)
+                {
+                    staminaBackground = staminaFill.transform.parent.GetComponent<Image>();
+                }
+
+                if (staminaBackground != null)
+                {
+                    staminaBackground.color = staminaEmptyColor;
+                }
             }
 
             if (altitudeText != null)
@@ -1519,6 +1580,18 @@ namespace FlightDreamer.Flight
             }
 
             RefreshItemButtons();
+        }
+
+        private void ApplyStaminaBarPercentage(float staminaPercent)
+        {
+            RectTransform fillRect = staminaFill.rectTransform;
+            fillRect.anchorMin = Vector2.zero;
+            fillRect.anchorMax = new Vector2(Mathf.Clamp01(staminaPercent), 1f);
+            fillRect.offsetMin = Vector2.zero;
+            fillRect.offsetMax = Vector2.zero;
+
+            staminaFill.type = Image.Type.Simple;
+            staminaFill.color = staminaFullColor;
         }
 
         private string GetBuffText()
@@ -1558,6 +1631,11 @@ namespace FlightDreamer.Flight
 
         private string GetStarsHudText()
         {
+            if (state == FlightState.InFlight)
+            {
+                return "\u661f\u661f: " + GetRunStarsForDisplay();
+            }
+
             long walletStars = 0;
             ResourceWallet wallet = GetResourceWallet();
 
@@ -2311,6 +2389,10 @@ namespace FlightDreamer.Flight
                 if (HasPlayerEdgeCollision(previousStarRect, currentStarRect, GetStarCollectDistance()))
                 {
                     runStars += GetCurrentStarReward();
+                    if (collisionBurstEffect != null)
+                    {
+                        collisionBurstEffect.PlayStarBurst(GetRectCenterInPlayArea(star));
+                    }
                     TriggerPickupFeedback();
                     DestroyStarAt(i);
                     RefreshFlightHud();
@@ -2580,13 +2662,27 @@ namespace FlightDreamer.Flight
 
                 if (HasPlayerEdgeCollision(previousEntityRect, currentEntityRect, entityCollectDistance))
                 {
+                    Vector2 contactPosition = GetRectCenterInPlayArea(entity.RectTransform);
+                    if (entity.Type != FlightEntityType.Balloon && characterContactEffect != null)
+                    {
+                        characterContactEffect.CancelBalloonGlow();
+                    }
+
                     if (entity.Type == FlightEntityType.Eagle)
                     {
-                        SpawnEagleHitEffect(GetRectCenterInPlayArea(entity.RectTransform));
+                        SpawnEagleHitEffect(contactPosition);
+                    }
+
+                    if (entity.Type == FlightEntityType.Cloud && collisionBurstEffect != null)
+                    {
+                        collisionBurstEffect.PlayCloudBurst(contactPosition);
                     }
 
                     HandleFlightEntityCollision(entity.Type);
-                    DestroyFlightEntityAt(i);
+                    if (i < activeEntities.Count && activeEntities[i].RectTransform == entity.RectTransform)
+                    {
+                        DestroyFlightEntityAt(i);
+                    }
                     continue;
                 }
 
@@ -2914,7 +3010,12 @@ namespace FlightDreamer.Flight
             consecutiveAirBoosterPickups = 0;
             bool wasRocketActive = AddRocketBoostTime(rocketBoostSeconds, true);
             cloudEffectTimer = 0f;
+            ClearCloudDistortionImmediate();
             currentStamina = Mathf.Min(GetMaxStamina(), currentStamina + rocketStaminaRestore);
+            if (characterContactEffect != null)
+            {
+                characterContactEffect.SetRocketGlow(true);
+            }
             if (!wasRocketActive)
             {
                 TriggerPickupFeedback();
@@ -2943,6 +3044,10 @@ namespace FlightDreamer.Flight
         private void HandleBalloonPickup()
         {
             consecutiveEagleHits = 0;
+            if (characterContactEffect != null)
+            {
+                characterContactEffect.FlashBalloonGlow();
+            }
             if (TryApplyStaminaOnlyBoosterRule("\u6c14\u7403"))
             {
                 return;
@@ -2996,6 +3101,7 @@ namespace FlightDreamer.Flight
             rocketItemUsedThisRun = true;
             bool wasRocketActive = AddRocketBoostTime(rocketBoostSeconds, true);
             cloudEffectTimer = 0f;
+            ClearCloudDistortionImmediate();
             if (!wasRocketActive)
             {
                 TriggerPickupFeedback();
@@ -3384,6 +3490,36 @@ namespace FlightDreamer.Flight
             airflowEffect.SetFlightState(visible, boostAmount);
         }
 
+        private void UpdateCharacterContactEffect()
+        {
+            if (characterContactEffect == null && character != null)
+            {
+                characterContactEffect = character.GetComponentInChildren<FlightCharacterContactEffect>(true);
+            }
+
+            if (characterContactEffect == null)
+            {
+                return;
+            }
+
+            bool flying = state == FlightState.InFlight && !isPaused;
+            characterContactEffect.SetRocketGlow(flying && rocketBoostTimer > 0f);
+            characterContactEffect.SetCloudOverlay(flying && cloudEffectTimer > 0f && rocketBoostTimer <= 0f);
+        }
+
+        private void ResetContactEffects()
+        {
+            if (collisionBurstEffect != null)
+            {
+                collisionBurstEffect.Clear();
+            }
+
+            if (characterContactEffect != null)
+            {
+                characterContactEffect.ResetEffect();
+            }
+        }
+
         private void UpdateSpeedBlurEffect()
         {
             if (speedBlurCanvasGroup == null)
@@ -3391,41 +3527,81 @@ namespace FlightDreamer.Flight
                 return;
             }
 
-            if (disableSpeedBlurOnMobile && Application.isMobilePlatform)
+            bool speedBlurDisabled = disableSpeedBlurOnMobile && Application.isMobilePlatform;
+            if (speedBlurDisabled)
             {
-                speedBlurCanvasGroup.alpha = 0f;
-                speedBlurCanvasGroup.blocksRaycasts = false;
-                speedBlurCanvasGroup.interactable = false;
-                if (speedBlurCanvasGroup.gameObject.activeSelf)
-                {
-                    speedBlurCanvasGroup.gameObject.SetActive(false);
-                }
-
-                return;
+                currentSpeedBlurStrength = 0f;
+                currentBoostVisualIntensity = 0f;
             }
 
-            ResolveSpeedBlurMaterial();
+            if (!speedBlurDisabled)
+            {
+                ResolveSpeedBlurMaterial();
+            }
 
-            bool accelerating = state == FlightState.InFlight && !isPaused && (rocketBoostTimer > 0f || launchBurstTimer > 0f);
-            float targetAlpha = accelerating ? Mathf.Clamp01(speedBlurMaxAlpha) : 0f;
-            float targetStrength = accelerating ? Mathf.Max(0f, speedBlurStrength) : 0f;
+            bool flying = state == FlightState.InFlight && !isPaused;
+            float cloudTarget = flying && cloudEffectTimer > 0f && rocketBoostTimer <= 0f ? 1f : 0f;
+            float cloudChangeSpeed = cloudTarget > currentCloudVisualIntensity
+                ? Mathf.Max(0.01f, cloudDistortionAttackSpeed)
+                : Mathf.Max(0.01f, cloudDistortionReleaseSpeed);
+            currentCloudVisualIntensity = Mathf.MoveTowards(
+                currentCloudVisualIntensity,
+                cloudTarget,
+                cloudChangeSpeed * Time.unscaledDeltaTime);
+
+            float boostTarget = rocketBoostTimer > 0f ? 1f : GetLaunchBurstIntensity();
+            if (cloudTarget > 0f)
+            {
+                boostTarget = 0f;
+            }
+
+            boostTarget = flying ? Mathf.SmoothStep(0f, 1f, boostTarget) : 0f;
+            float boostChangeSpeed = boostTarget > currentBoostVisualIntensity
+                ? Mathf.Max(0.01f, speedBlurAttackSpeed)
+                : Mathf.Max(0.01f, speedBlurReleaseSpeed);
+            currentBoostVisualIntensity = Mathf.MoveTowards(
+                currentBoostVisualIntensity,
+                boostTarget,
+                boostChangeSpeed * Time.unscaledDeltaTime);
+
+            float normalStrength = flying && !speedBlurDisabled ? Mathf.Max(0f, normalSpeedLineStrength) : 0f;
+            float normalAlpha = flying && !speedBlurDisabled ? Mathf.Clamp01(normalSpeedLineAlpha) : 0f;
+            float speedLineVisibility = cloudTarget > 0f ? 0f : 1f - currentCloudVisualIntensity;
+            float speedTargetStrength = Mathf.Lerp(normalStrength, Mathf.Max(normalStrength, speedBlurStrength), currentBoostVisualIntensity);
+            float speedTargetAlpha = Mathf.Lerp(normalAlpha, Mathf.Max(normalAlpha, Mathf.Clamp01(speedBlurMaxAlpha)), currentBoostVisualIntensity);
+            float targetStrength = speedTargetStrength * speedLineVisibility;
+            float targetAlpha = speedTargetAlpha * speedLineVisibility;
+            float visualChangeSpeed = targetStrength > currentSpeedBlurStrength
+                ? Mathf.Max(0.01f, speedBlurAttackSpeed)
+                : Mathf.Max(0.01f, speedBlurReleaseSpeed);
             currentSpeedBlurStrength = Mathf.MoveTowards(
                 currentSpeedBlurStrength,
                 targetStrength,
-                Mathf.Max(0.0001f, speedBlurStrength) * Mathf.Max(0.01f, speedBlurFadeSpeed) * Time.deltaTime);
+                Mathf.Max(0.0001f, speedBlurStrength) * visualChangeSpeed * Time.unscaledDeltaTime);
 
             if (speedBlurRuntimeMaterial != null)
             {
                 speedBlurRuntimeMaterial.SetFloat(BlurStrengthShaderId, currentSpeedBlurStrength);
                 speedBlurRuntimeMaterial.SetFloat(SampleCountShaderId, Mathf.Clamp(speedBlurSampleCount, 1, 16));
+                speedBlurRuntimeMaterial.SetFloat(BoostAmountShaderId, currentBoostVisualIntensity);
+                speedBlurRuntimeMaterial.SetFloat(CloudAmountShaderId, currentCloudVisualIntensity);
             }
 
+            float alphaChangeSpeed = targetAlpha > speedBlurCanvasGroup.alpha
+                ? Mathf.Max(0.01f, speedBlurAttackSpeed)
+                : Mathf.Max(0.01f, speedBlurReleaseSpeed);
             speedBlurCanvasGroup.alpha = Mathf.MoveTowards(
                 speedBlurCanvasGroup.alpha,
                 targetAlpha,
-                Mathf.Max(0.01f, speedBlurFadeSpeed) * Time.deltaTime);
+                alphaChangeSpeed * Time.unscaledDeltaTime);
+            if (cloudTarget > 0f)
+            {
+                speedBlurCanvasGroup.alpha = 0f;
+            }
 
-            bool visible = speedBlurCanvasGroup.alpha > 0.001f;
+            UpdateFlightVisualTransforms();
+
+            bool visible = !speedBlurDisabled && speedBlurCanvasGroup.alpha > 0.001f;
             if (speedBlurCanvasGroup.gameObject.activeSelf != visible)
             {
                 speedBlurCanvasGroup.gameObject.SetActive(visible);
@@ -3433,6 +3609,189 @@ namespace FlightDreamer.Flight
 
             speedBlurCanvasGroup.blocksRaycasts = false;
             speedBlurCanvasGroup.interactable = false;
+        }
+
+        private void CaptureSpeedBlurBaseScale()
+        {
+            if (playArea == null || hasSpeedBlurBaseScale)
+            {
+                return;
+            }
+
+            speedBlurBaseScale = playArea.localScale;
+            speedBlurBaseAnchoredPosition = playArea.anchoredPosition;
+            speedBlurBaseRotation = playArea.localRotation;
+            hasSpeedBlurBaseScale = true;
+        }
+
+        private void CaptureCloudBackgroundBaseTransform()
+        {
+            if (cloudDistortionTarget == null && backgroundController != null)
+            {
+                cloudDistortionTarget = backgroundController.transform as RectTransform;
+            }
+
+            if (cloudDistortionTarget == null || hasCloudBackgroundBaseTransform)
+            {
+                return;
+            }
+
+            cloudBackgroundBaseScale = cloudDistortionTarget.localScale;
+            cloudBackgroundBaseAnchoredPosition = cloudDistortionTarget.anchoredPosition;
+            cloudBackgroundBaseRotation = cloudDistortionTarget.localRotation;
+            hasCloudBackgroundBaseTransform = true;
+        }
+
+        private void CaptureCloudGameplayBaseTransforms()
+        {
+            if (cloudGameplayDistortionTargets == null || cloudGameplayDistortionTargets.Length == 0)
+            {
+                return;
+            }
+
+            if (cloudGameplayBaseScales != null && cloudGameplayBaseScales.Length == cloudGameplayDistortionTargets.Length)
+            {
+                return;
+            }
+
+            int targetCount = cloudGameplayDistortionTargets.Length;
+            cloudGameplayBaseScales = new Vector3[targetCount];
+            cloudGameplayBaseRotations = new Quaternion[targetCount];
+
+            for (int i = 0; i < targetCount; i++)
+            {
+                RectTransform target = cloudGameplayDistortionTargets[i];
+                if (target == null)
+                {
+                    continue;
+                }
+
+                cloudGameplayBaseScales[i] = target.localScale;
+                cloudGameplayBaseRotations[i] = target.localRotation;
+            }
+        }
+
+        private void UpdateFlightVisualTransforms()
+        {
+            CaptureSpeedBlurBaseScale();
+            CaptureCloudBackgroundBaseTransform();
+            CaptureCloudGameplayBaseTransforms();
+
+            if (playArea != null && hasSpeedBlurBaseScale)
+            {
+                playArea.localScale = speedBlurBaseScale;
+                playArea.anchoredPosition = speedBlurBaseAnchoredPosition;
+                playArea.localRotation = speedBlurBaseRotation;
+            }
+
+            if (cloudDistortionTarget == null || !hasCloudBackgroundBaseTransform)
+            {
+                return;
+            }
+
+            float cloudWave = Mathf.Sin(Time.unscaledTime * 7.2f);
+            float cloudWaveSecondary = Mathf.Sin(Time.unscaledTime * 4.9f + 1.4f);
+            float safeOverscan = Mathf.Max(1f, cloudBackgroundOverscan);
+            float cloudXScale = Mathf.Max(0f, cloudBackgroundDistortion.x) * cloudWave * currentCloudVisualIntensity;
+            float cloudYScale = Mathf.Max(0f, cloudBackgroundDistortion.y) * cloudWaveSecondary * currentCloudVisualIntensity;
+            float overscan = Mathf.Lerp(1f, safeOverscan, currentCloudVisualIntensity);
+
+            cloudDistortionTarget.localScale = new Vector3(
+                cloudBackgroundBaseScale.x * overscan * (1f + cloudXScale),
+                cloudBackgroundBaseScale.y * overscan * (1f - cloudYScale),
+                cloudBackgroundBaseScale.z);
+            cloudDistortionTarget.anchoredPosition = cloudBackgroundBaseAnchoredPosition + new Vector2(
+                cloudWaveSecondary * Mathf.Max(0f, cloudBackgroundDrift) * currentCloudVisualIntensity,
+                cloudWave * Mathf.Max(0f, cloudBackgroundDrift) * 0.35f * currentCloudVisualIntensity);
+            cloudDistortionTarget.localRotation = cloudBackgroundBaseRotation * Quaternion.Euler(
+                0f,
+                0f,
+                cloudWave * Mathf.Max(0f, cloudBackgroundRotation) * currentCloudVisualIntensity);
+
+            if (cloudGameplayDistortionTargets == null || cloudGameplayBaseScales == null)
+            {
+                return;
+            }
+
+            float gameplayScaleX = 1f + cloudXScale * 0.55f;
+            float gameplayScaleY = 1f - cloudYScale * 0.55f;
+            float gameplayRotation = cloudWave * Mathf.Max(0f, cloudBackgroundRotation) * currentCloudVisualIntensity;
+            for (int i = 0; i < cloudGameplayDistortionTargets.Length; i++)
+            {
+                RectTransform target = cloudGameplayDistortionTargets[i];
+                if (target == null)
+                {
+                    continue;
+                }
+
+                Vector3 baseScale = cloudGameplayBaseScales[i];
+                target.localScale = new Vector3(
+                    baseScale.x * gameplayScaleX,
+                    baseScale.y * gameplayScaleY,
+                    baseScale.z);
+                target.localRotation = cloudGameplayBaseRotations[i] * Quaternion.Euler(0f, 0f, gameplayRotation);
+            }
+        }
+
+        private void ClearCloudDistortionImmediate()
+        {
+            currentCloudVisualIntensity = 0f;
+            if (speedBlurRuntimeMaterial != null)
+            {
+                speedBlurRuntimeMaterial.SetFloat(CloudAmountShaderId, 0f);
+            }
+
+            UpdateFlightVisualTransforms();
+        }
+
+        private void ResetSpeedBlurVisuals()
+        {
+            currentSpeedBlurStrength = 0f;
+            currentBoostVisualIntensity = 0f;
+            currentCloudVisualIntensity = 0f;
+
+            if (speedBlurCanvasGroup != null)
+            {
+                speedBlurCanvasGroup.alpha = 0f;
+                speedBlurCanvasGroup.blocksRaycasts = false;
+                speedBlurCanvasGroup.interactable = false;
+            }
+
+            if (speedBlurRuntimeMaterial != null)
+            {
+                speedBlurRuntimeMaterial.SetFloat(BlurStrengthShaderId, 0f);
+                speedBlurRuntimeMaterial.SetFloat(BoostAmountShaderId, 0f);
+                speedBlurRuntimeMaterial.SetFloat(CloudAmountShaderId, 0f);
+            }
+
+            if (playArea != null && hasSpeedBlurBaseScale)
+            {
+                playArea.localScale = speedBlurBaseScale;
+                playArea.anchoredPosition = speedBlurBaseAnchoredPosition;
+                playArea.localRotation = speedBlurBaseRotation;
+            }
+
+            if (cloudDistortionTarget != null && hasCloudBackgroundBaseTransform)
+            {
+                cloudDistortionTarget.localScale = cloudBackgroundBaseScale;
+                cloudDistortionTarget.anchoredPosition = cloudBackgroundBaseAnchoredPosition;
+                cloudDistortionTarget.localRotation = cloudBackgroundBaseRotation;
+            }
+
+            if (cloudGameplayDistortionTargets != null && cloudGameplayBaseScales != null)
+            {
+                for (int i = 0; i < cloudGameplayDistortionTargets.Length; i++)
+                {
+                    RectTransform target = cloudGameplayDistortionTargets[i];
+                    if (target == null)
+                    {
+                        continue;
+                    }
+
+                    target.localScale = cloudGameplayBaseScales[i];
+                    target.localRotation = cloudGameplayBaseRotations[i];
+                }
+            }
         }
 
         private void ApplyMobileFlightPerformanceSettings()

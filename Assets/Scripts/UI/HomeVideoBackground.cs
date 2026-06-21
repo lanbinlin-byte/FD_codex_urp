@@ -29,6 +29,8 @@ namespace FlightDreamer.UI
         {
             BindComponents();
             ConfigureVideoPlayer();
+            MainPageController.PageChanged -= HandlePageChanged;
+            MainPageController.PageChanged += HandlePageChanged;
 
             if (playOnEnable)
             {
@@ -38,6 +40,7 @@ namespace FlightDreamer.UI
 
         private void OnDisable()
         {
+            MainPageController.PageChanged -= HandlePageChanged;
             if (videoPlayer != null)
             {
                 videoPlayer.Stop();
@@ -119,7 +122,27 @@ namespace FlightDreamer.UI
         private void HandlePrepared(VideoPlayer source)
         {
             ApplyVideoTexture();
-            source.Play();
+            if (MainPageController.ActivePage == Core.GamePage.Home)
+            {
+                source.Play();
+            }
+        }
+
+        private void HandlePageChanged(Core.GamePage page)
+        {
+            if (videoPlayer == null)
+            {
+                return;
+            }
+
+            if (page == Core.GamePage.Home)
+            {
+                Play();
+            }
+            else if (videoPlayer.isPlaying)
+            {
+                videoPlayer.Pause();
+            }
         }
 
         private void ApplyVideoTexture()

@@ -61,12 +61,46 @@ namespace FlightDreamer.UI
             CurrentPage = page;
             ActivePage = page;
 
-            SetPageActive(homePage, page == GamePage.Home);
+            bool showHome = page == GamePage.Home;
+            if (showHome)
+            {
+                SetHomePageVisible(true);
+            }
+
             SetPageActive(flightPage, page == GamePage.Flight);
             SetPageActive(buildPage, page == GamePage.Build);
             SetPageActive(shopPage, page == GamePage.Shop);
 
+            if (!showHome)
+            {
+                SetHomePageVisible(false);
+            }
+
             PageChanged?.Invoke(page);
+        }
+
+        private void SetHomePageVisible(bool visible)
+        {
+            if (homePage == null)
+            {
+                return;
+            }
+
+            if (!homePage.activeSelf)
+            {
+                homePage.SetActive(true);
+            }
+
+            CanvasGroup canvasGroup = homePage.GetComponent<CanvasGroup>();
+            if (canvasGroup == null)
+            {
+                homePage.SetActive(visible);
+                return;
+            }
+
+            canvasGroup.alpha = visible ? 1f : 0f;
+            canvasGroup.interactable = visible;
+            canvasGroup.blocksRaycasts = visible;
         }
 
         private static void SetPageActive(GameObject pageObject, bool active)
