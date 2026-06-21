@@ -89,6 +89,7 @@ namespace FlightDreamer.Flight
             fireTimer += Time.deltaTime;
             if (fireTimer >= fireDuration)
             {
+                FreezeFireLastFrame();
                 playingFire = false;
             }
         }
@@ -139,6 +140,7 @@ namespace FlightDreamer.Flight
         {
             ResolveReferences();
             playingFire = false;
+            FreezeFireLastFrame();
             if (seconds <= 0f)
             {
                 Hide();
@@ -151,6 +153,17 @@ namespace FlightDreamer.Flight
             SetAnimatorEnabled(false);
             gameObject.SetActive(true);
             SetPreviewVisible(true);
+        }
+
+        private void FreezeFireLastFrame()
+        {
+            if (animator == null || string.IsNullOrEmpty(fireStateName) || !HasState(fireStateName))
+            {
+                return;
+            }
+
+            animator.Play(fireStateName, 0, 0.999f);
+            animator.Update(0f);
         }
 
         private void ResolveReferences()

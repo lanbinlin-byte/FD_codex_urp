@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using FlightDreamer.Core;
 using UnityEngine;
 using UnityEngine.UI;
@@ -41,12 +42,19 @@ namespace FlightDreamer.UI
         private const string MusicVolumeKey = "FlightDreamer.MusicVolume";
         private const string SoundVolumeKey = "FlightDreamer.SoundVolume";
 
+#if UNITY_IOS && !UNITY_EDITOR
+        [DllImport("__Internal")]
+        private static extern void FlightDreamer_ActivateAudioSession();
+#endif
+
         private void Awake()
         {
             musicEnabled = PlayerPrefs.GetInt(MusicEnabledKey, 1) != 0;
             soundEnabled = PlayerPrefs.GetInt(SoundEnabledKey, 1) != 0;
             currentMusicVolume = PlayerPrefs.GetFloat(MusicVolumeKey, musicVolume);
             currentSoundVolume = PlayerPrefs.GetFloat(SoundVolumeKey, buttonClickVolume);
+            ActivateAudioOutput();
+            PreloadAudioClips();
             ConfigureSources();
             BindSettingsToggles();
             BindVolumeSliders();
@@ -56,6 +64,7 @@ namespace FlightDreamer.UI
         private void OnEnable()
         {
             MainPageController.PageChanged += HandlePageChanged;
+            AudioSettings.OnAudioConfigurationChanged += HandleAudioConfigurationChanged;
         }
 
         private void Start()
@@ -66,6 +75,7 @@ namespace FlightDreamer.UI
         private void OnDisable()
         {
             MainPageController.PageChanged -= HandlePageChanged;
+            AudioSettings.OnAudioConfigurationChanged -= HandleAudioConfigurationChanged;
         }
 
         private void Update()
@@ -80,6 +90,8 @@ namespace FlightDreamer.UI
                 musicSource.playOnAwake = false;
                 musicSource.loop = true;
                 musicSource.spatialBlend = 0f;
+                musicSource.mute = false;
+                musicSource.ignoreListenerPause = true;
                 musicSource.volume = 0f;
             }
 
@@ -88,7 +100,71 @@ namespace FlightDreamer.UI
                 soundEffectSource.playOnAwake = false;
                 soundEffectSource.loop = false;
                 soundEffectSource.spatialBlend = 0f;
+                soundEffectSource.mute = false;
+                soundEffectSource.ignoreListenerPause = true;
                 soundEffectSource.volume = 1f;
+            }
+        }
+
+        private void PreloadAudioClips()
+        {
+            LoadAudioClip(homeMusic);
+            LoadAudioClip(buildAndShopMusic);
+            LoadAudioClip(flightMusic);
+            LoadAudioClip(buttonClickSound);
+        }
+
+        private static void LoadAudioClip(AudioClip clip)
+        {
+            if (clip != null && clip.loadState == AudioDataLoadState.Unloaded)
+            {
+                clip.LoadAudioData();
+            }
+        }
+
+        private void ActivateAudioOutput()
+        {
+            AudioListener.pause = false;
+            AudioListener.volume = 1f;
+#if UNITY_IOS && !UNITY_EDITOR
+            FlightDreamer_ActivateAudioSession();
+#endif
+        }
+
+        private void HandleAudioConfigurationChanged(bool deviceWasChanged)
+        {
+            ActivateAudioOutput();
+            PreloadAudioClips();
+        }
+
+        private void OnApplicationFocus(bool hasFocus)
+        {
+            if (hasFocus)
+            {
+                ResumeAudioAfterInterruption();
+            }
+        }
+
+        private void OnApplicationPause(bool pauseStatus)
+        {
+            if (!pauseStatus)
+            {
+                ResumeAudioAfterInterruption();
+            }
+        }
+
+        private void ResumeAudioAfterInterruption()
+        {
+            ActivateAudioOutput();
+            PreloadAudioClips();
+
+            if (musicEnabled && musicSource != null && musicSource.clip != null)
+            {
+                musicSource.UnPause();
+                if (!musicSource.isPlaying && musicSource.clip.loadState == AudioDataLoadState.Loaded)
+                {
+                    musicSource.Play();
+                }
             }
         }
 
@@ -165,6 +241,7 @@ namespace FlightDreamer.UI
                 return;
             }
 
+            LoadAudioClip(clip);
             requestedMusic = clip;
             changingMusic = musicSource.clip != requestedMusic;
             if (!changingMusic && musicEnabled && !musicSource.isPlaying)
@@ -194,6 +271,18 @@ namespace FlightDreamer.UI
 
             if (changingMusic)
             {
+                if (requestedMusic == null || requestedMusic.loadState == AudioDataLoadState.Failed)
+                {
+                    changingMusic = false;
+                    return;
+                }
+
+                if (requestedMusic.loadState != AudioDataLoadState.Loaded)
+                {
+                    LoadAudioClip(requestedMusic);
+                    return;
+                }
+
                 musicSource.volume = Mathf.MoveTowards(musicSource.volume, 0f, fadeSpeed * Time.unscaledDeltaTime);
                 if (musicSource.volume <= 0.001f)
                 {

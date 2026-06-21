@@ -18,18 +18,21 @@ namespace FlightDreamer.UI
 
         private Button button;
         private Vector3 normalScale = Vector3.one;
+        private Transform normalScaleTarget;
         private bool pointerInside;
         private bool pointerDown;
 
         private void Awake()
         {
             CacheReferences();
+            CacheNormalScale();
         }
 
         private void OnEnable()
         {
             CacheReferences();
-            normalScale = targetTransform.localScale;
+            CacheNormalScale();
+            targetTransform.localScale = normalScale;
             pointerInside = false;
             pointerDown = false;
         }
@@ -90,6 +93,17 @@ namespace FlightDreamer.UI
             {
                 button = GetComponent<Button>();
             }
+        }
+
+        private void CacheNormalScale()
+        {
+            if (targetTransform == null || normalScaleTarget == targetTransform)
+            {
+                return;
+            }
+
+            normalScale = targetTransform.localScale;
+            normalScaleTarget = targetTransform;
         }
 
         private Vector3 GetTargetScale()

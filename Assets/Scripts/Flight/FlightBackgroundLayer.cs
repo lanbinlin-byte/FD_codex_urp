@@ -14,7 +14,7 @@ namespace FlightDreamer.Flight
         [SerializeField] private RectTransform viewport;
         [SerializeField] private float manualLoopHeight;
         [SerializeField, Min(0f)] private float segmentOverlapPixels = 2f;
-        [SerializeField, Min(0f)] private float minimumDeviceOverlapPixels = 6f;
+        [SerializeField, Min(0f)] private float minimumDeviceOverlapPixels = 10f;
         [SerializeField] private bool snapToWholePixels = true;
 
         private RectTransform segmentRectA;
@@ -130,12 +130,21 @@ namespace FlightDreamer.Flight
             if (segmentA != null)
             {
                 segmentRectA = segmentA.rectTransform;
+                ConfigureLoopImage(segmentA);
             }
 
             if (segmentB != null)
             {
                 segmentRectB = segmentB.rectTransform;
+                ConfigureLoopImage(segmentB);
             }
+        }
+
+        private static void ConfigureLoopImage(Image image)
+        {
+            image.type = Image.Type.Simple;
+            image.preserveAspect = false;
+            image.useSpriteMesh = false;
         }
 
         private void SetRaycastTarget(bool raycastTarget)
@@ -181,8 +190,11 @@ namespace FlightDreamer.Flight
             }
 
             float scaleFactor = GetCanvasScaleFactor();
-            float deviceOverlap = minimumDeviceOverlapPixels / scaleFactor;
-            float loopDistance = Mathf.Max(1f, loopHeight - Mathf.Max(segmentOverlapPixels, deviceOverlap));
+            float requestedDeviceOverlap = Mathf.Max(
+                minimumDeviceOverlapPixels,
+                segmentOverlapPixels * scaleFactor);
+            float deviceOverlap = Mathf.Ceil(requestedDeviceOverlap) / scaleFactor;
+            float loopDistance = Mathf.Max(1f, loopHeight - deviceOverlap);
             return snapToWholePixels ? SnapToDevicePixel(loopDistance, true) : loopDistance;
         }
 
